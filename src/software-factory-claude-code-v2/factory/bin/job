@@ -57,10 +57,9 @@ MESSAGES = {
     "merge_failed": "The merge on GitHub failed.",
     "merge_sync_failed": "Syncing the approved branch with {base} failed for a reason other than a conflict.",
     "gate_broke": "The gate could not run after syncing with {base}.",
-    "merge_refused_conflict": "GitHub refused the merge: the PR no longer merges cleanly into {base}, usually because another job merged first.",
     "merge_back_to_builder": "Sent back to the builder for round {round}: merge origin/{base}, keep both changes working, push, and the job goes through the gate and reviews again.",
     "merge_no_rounds_left": "No build rounds are left, so a person has to resolve it: merge {base} into the branch by hand, or give the factory feedback with /factory.",
-    "merge_gate_no_rounds_left": "No build rounds are left, so a person has to fix the checks on the synced branch, or give the factory feedback with /factory.",
+    "merge_gate_no_rounds_left": "No build rounds are left, so a person has to fix it: the checks fail only once {base} is merged into the branch (see round-{round}/merge-checks.md), or give the factory feedback with /factory.",
     "git_output": "Command output",
 }
 
@@ -522,7 +521,7 @@ def advance(job, stage):
         require(line == want, f"decision.md starts with {line!r}, not {want}")
 
     elif old == "needs-human":
-        feedback = sorted(d.glob("feedback-*.md"))
+        feedback = sorted(d.glob("feedback-*.md"), key=lambda p: int(re.sub(r"\D", "", p.stem) or 0))
         require(feedback and feedback[-1].stat().st_mtime > (d / "decision.md").stat().st_mtime,
                 "use `job feedback` to send a job back to the builder")
         job["round_limit"] = job["round"] + CONFIG["max_rounds"]
@@ -634,7 +633,7 @@ def cmd_queue():
         print("\t".join(str(c) for c in row))
 
 
-def cmd_merge(job):
+def cmd_merge(job, attempt=1):
     sync(job)
     if job["stage"] == "approve":
         save(advance(job, "merging"))
@@ -656,18 +655,28 @@ def cmd_merge(job):
         if job["round"] >= job["round_limit"]:
             return fail(f"{why} {no_rounds_left}", detail)
         nxt = job["round"] + 1
-        # This round's APPROVE must not approve the next round: keep it with its round.
         decision = job_dir(job["id"]) / "decision.md"
+        archived = round_dir(job) / "decision.md"
+        conflict = round_dir(job) / "conflict.md"
+        # This round's APPROVE must not approve the next round: keep it with its round.
         if decision.exists():
-            decision.replace(round_dir(job) / "decision.md")
-        (round_dir(job) / "conflict.md").write_text(
+            decision.replace(archived)
+        conflict.write_text(
             "CONFLICT\n\n## Summary\n"
             f"- {why}\n- {msg('merge_back_to_builder', round=nxt, base=BASE)}\n\n"
             f"## {msg('git_output')}\n\n```\n{detail}\n```\n")
-        save(advance(sync(job), "build"))
+        try:
+            save(advance(sync(job), "build"))
+        except Refused:
+            # Leave the job as it was: approved, in merging, with its decision.
+            conflict.unlink(missing_ok=True)
+            if archived.exists():
+                archived.replace(decision)
+            raise
         print(f"{job['id']}: conflict: back to the builder for round {nxt}, see round-{nxt - 1}/conflict.md")
 
     git(job, "fetch", "origin", BASE)
+    synced_base = git(job, "rev-parse", f"origin/{BASE}").stdout.strip()
     before = git(job, "rev-parse", "HEAD").stdout.strip()
     merged = git(job, "merge", "--no-edit", f"origin/{BASE}", check=False)
     if merged.returncode != 0:
@@ -677,28 +686,43 @@ def cmd_merge(job):
         if not conflicted:  # not a conflict: untracked files in the way, a broken worktree...
             return fail(msg("merge_sync_failed", base=BASE), output)
         return rework(msg("merge_conflict", base=BASE), output, msg("merge_no_rounds_left", base=BASE))
+    head = git(job, "rev-parse", "HEAD").stdout.strip()
     gate = subprocess.run([str(BIN / "gate"), job["id"], "--merge"], capture_output=True, text=True)
     if gate.returncode != 0:
         # The local merge commit isn't pushed; drop it so the builder starts from its own head.
         git(job, "reset", "--hard", before, check=False)
         output = "\n".join(s for s in (gate.stdout.strip(), gate.stderr.strip()) if s)
-        if gate.returncode != 1:  # 2: the gate broke, it didn't judge the branch
+        report = round_dir(job) / "merge-checks.md"
+        judged = (gate.returncode == 1 and report.exists()
+                  and header(report).get("GATE") == "FAIL" and header(report).get("COMMIT") == head)
+        if not judged:  # the gate broke; it didn't judge this merge
             return fail(msg("gate_broke", base=BASE), output)
-        return rework(msg("merge_gate_failed", base=BASE, round=job["round"]), output, msg("merge_gate_no_rounds_left"))
+        return rework(msg("merge_gate_failed", base=BASE, round=job["round"]), output,
+                      msg("merge_gate_no_rounds_left", base=BASE, round=job["round"]))
     try:
         git(job, "push", "origin", job["branch"])
+    except Refused as e:
+        return fail(msg("merge_failed"), str(e))
+    try:
         if gh_json("pr", "view", str(job["pr"]), "--json", "isDraft")["isDraft"]:
             gh("pr", "ready", str(job["pr"]))
         gh("pr", "merge", str(job["pr"]), f"--{CONFIG['merge_method']}")
     except Refused as e:
-        # Another job may have merged between our sync and this merge.
+        # It may have merged anyway (a timeout after GitHub acted).
         try:
-            state = gh_json("pr", "view", str(job["pr"]), "--json", "mergeable,mergeStateStatus")
+            merged_anyway = pr_state(job) == "MERGED"
         except Refused:
-            state = {}
-        if state.get("mergeable") == "CONFLICTING" or state.get("mergeStateStatus") in ("BEHIND", "DIRTY"):
-            return rework(msg("merge_refused_conflict", base=BASE), str(e), msg("merge_no_rounds_left", base=BASE))
-        return fail(msg("merge_failed"), str(e))
+            merged_anyway = False
+        if not merged_anyway:
+            # Another job may have merged between our sync and this merge. Don't ask
+            # GitHub (its mergeability is computed late); look at the base ourselves
+            # and, when it moved, sync again: a conflict then goes to the builder.
+            git(job, "fetch", "origin", BASE, check=False)
+            moved = git(job, "rev-parse", f"origin/{BASE}", check=False).stdout.strip() != synced_base
+            if moved and attempt < 3:
+                print(f"{job['id']}: {BASE} moved while merging; syncing again")
+                return cmd_merge(job, attempt + 1)
+            return fail(msg("merge_failed"), str(e))
     # GitHub may already have deleted the branch on merge.
     run(["git", "push", "origin", "--delete", job["branch"]], check=False)
     save(advance(sync(job), "merged"))

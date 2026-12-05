@@ -72,6 +72,8 @@ def protected_changes(worktree):
 
 
 def run_checks(worktree):
+    if not CHECKS.is_file():
+        die(f"{CHECKS} doesn't exist")
     start = time.monotonic()
     res = subprocess.run(["bash", str(CHECKS)], cwd=worktree, capture_output=True, text=True)
     return res.returncode, res.stdout + res.stderr, int(time.monotonic() - start)
@@ -137,4 +139,14 @@ def main(argv):
 
 
 if __name__ == "__main__":
-    main(sys.argv[1:])
+    # Exit codes are the contract with factory/bin/job: 0 PASS, 1 FAIL (the
+    # gate judged the branch), 2 the gate itself broke. An unexpected exception
+    # must not look like a FAIL, so turn it into a 2.
+    try:
+        main(sys.argv[1:])
+    except SystemExit:
+        raise
+    except Exception as e:  # noqa: BLE001
+        if sys.argv[1:] == ["--hook"]:
+            raise  # as a hook, exit 2 would block the builder; an error must not
+        die(f"{type(e).__name__}: {e}")
