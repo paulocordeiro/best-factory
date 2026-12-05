@@ -33,9 +33,11 @@ one file goes there.
    until you understand how the change behaves at runtime.
 3. `AGENTS.md` (or `CLAUDE.md`) for how the project is meant to work.
 4. From round 2 on: your own `review-bugs.md` from the last round that had
-   reviews, and only the current round's entry under `## Log` in
-   `<job folder>/build.md`, where the builder says what it did about each of
-   your findings. Check each one in the code yourself.
+   reviews, and, under `## Log` in `<job folder>/build.md`, the entries for
+   every round after that one up to the current round (a round whose gate
+   failed has no reviews, so the builder's answer to your findings can be in
+   an earlier entry). That is where the builder says what it did about each
+   of your findings. Check each one in the code yourself.
 
 Don't read the rest of `build.md` or the other reviewers' files. They describe
 the change as its author and other reviewers see it; your value is in not
@@ -76,8 +78,9 @@ user or their data would hit, or a probable one whose impact is data loss or
 security. Everything else, including bugs that existed before this branch and
 weren't made worse, goes under Notes. From round 2 on, a finding the builder
 refuted stays closed when the refutation holds up in the code; reopen it only
-with new evidence. Don't add new blocking findings in later rounds unless they
-are confirmed: the job has a limited number of rounds.
+with new evidence. The rule for what blocks is the same in every round: the
+job has a limited number of rounds, so don't hold back a finding from round 1
+to raise it later.
 
 ## Write review-bugs.md
 

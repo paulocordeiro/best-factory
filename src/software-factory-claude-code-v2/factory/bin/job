@@ -36,9 +36,14 @@ REPO = Path(__file__).resolve().parents[2]
 FACTORY = REPO / "factory"
 JOBS = FACTORY / "jobs"
 BIN = FACTORY / "bin"
-CONFIG = json.loads((FACTORY / "config.json").read_text())
-LABELS = CONFIG["labels"]
-BASE = CONFIG["base_branch"]
+try:
+    CONFIG = json.loads((FACTORY / "config.json").read_text())
+    LABELS = CONFIG["labels"]
+    BASE = CONFIG["base_branch"]
+except (OSError, ValueError) as e:
+    sys.exit(f"job: factory/config.json: {e}")
+except KeyError as e:
+    sys.exit(f"job: factory/config.json: missing key {e}")
 MARKER = "<!-- factory -->"
 
 # Text the scripts write themselves (issue/PR comments, gate reports). Agents
@@ -780,18 +785,27 @@ MERGE_METHODS = {"merge", "squash", "rebase"}
 
 
 def placeholders(text):
-    return {f for _, f, _, _ in string.Formatter().parse(text) if f}
+    """The named fields in a format string. Positional fields ({} or {0}) are
+    an error: msg() formats with keywords only."""
+    fields = {f for _, f, _, _ in string.Formatter().parse(text) if f is not None}
+    if any(f == "" or f[0].isdigit() for f in fields):
+        raise ValueError("positional {} fields; name every field")
+    return fields
 
 
 def cmd_check():
     problems = []
     for key in ("concurrency", "max_rounds"):
-        if not (isinstance(CONFIG.get(key), int) and CONFIG[key] >= 1):
+        if not (type(CONFIG.get(key)) is int and CONFIG[key] >= 1):
             problems.append(f"config.json: {key} must be a whole number of at least 1")
     if CONFIG.get("merge_method") not in MERGE_METHODS:
         problems.append(f"config.json: merge_method must be one of {', '.join(sorted(MERGE_METHODS))}")
-    tables = {f"routing.{r}": CONFIG["routing"].get(r) for r in RISKS}
-    tables |= {f"surface_reviewers.{s}": m for s, m in CONFIG["surface_reviewers"].items()}
+    routing = CONFIG.get("routing", {})
+    surfaces = CONFIG.get("surface_reviewers", {})
+    tables = {f"routing.{r}": routing.get(r) for r in (*RISKS, *routing)}
+    tables |= {f"surface_reviewers.{s}": m for s, m in surfaces.items()}
+    if not surfaces:
+        problems.append("config.json: surface_reviewers is missing")
     for where, table in tables.items():
         if not isinstance(table, dict):
             problems.append(f"config.json: {where} is missing")
@@ -809,15 +823,24 @@ def cmd_check():
     for key, text in CONFIG.get("messages", {}).items():
         if key not in english:
             problems.append(f"config.json: messages.{key} isn't a message the scripts write")
-        elif placeholders(text) != placeholders(english[key]):
-            problems.append(f"config.json: messages.{key} must use exactly {sorted(placeholders(english[key]))}")
+            continue
+        want = placeholders(english[key])
+        try:
+            if not isinstance(text, str):
+                raise ValueError("not a string")
+            ok = placeholders(text) == want
+        except ValueError as e:
+            problems.append(f"config.json: messages.{key}: {e}")
+            continue
+        if not ok:
+            problems.append(f"config.json: messages.{key} must use exactly {sorted(want)}")
     if CONFIG.get("language", "en") != "en":
         missing = sorted(set(english) - set(CONFIG.get("messages", {})))
         if missing:
             problems.append(f"config.json: messages has no translation for {', '.join(missing)}")
     checks = FACTORY / "checks.sh"
-    if not (checks.is_file() and os.access(checks, os.X_OK)):
-        problems.append("factory/checks.sh is missing or not executable")
+    if not checks.is_file():
+        problems.append("factory/checks.sh is missing")
     elif "has no checks yet" in checks.read_text():
         problems.append("factory/checks.sh is still the placeholder")
     res = run(["git", "ls-remote", "--exit-code", "--heads", "origin", BASE], check=False)
@@ -837,7 +860,7 @@ def cmd_check():
         print(p)
     if problems:
         sys.exit(1)
-    risks = ", ".join(f"{r}: {' '.join(CONFIG['routing'][r])}" for r in RISKS)
+    risks = ", ".join(f"{r}: {' '.join(routing[r])}" for r in routing)
     print(f"ok. language {CONFIG.get('language', 'en')}, concurrency {CONFIG['concurrency']}, "
           f"max_rounds {CONFIG['max_rounds']}, reviewers by risk ({risks})")
 
