@@ -35,7 +35,11 @@ other jobs.
    job folder: the failing output of `factory/checks.sh`.
 4. When reviews asked for changes, every `review-*.md` in the round folder the
    message names. Address each finding in a `VERDICT: CHANGES` file. Notes in
-   `VERDICT: PASS` files are optional.
+   `VERDICT: PASS` files are optional. `review-bugs.md` comes from a reviewer
+   that checks your fixes in the code: fix each of its findings, or, when you
+   are sure one is wrong, leave the code and refute it under `## Log` with the
+   evidence (the code path, a command and its output). Don't refute a finding
+   just to save a round.
 5. When the prompt names a `round-<N>/conflict.md`, the round was approved but
    another change reached the base first. Run `git fetch origin` and
    `git merge origin/<base>` (never rebase or force-push), read the base's

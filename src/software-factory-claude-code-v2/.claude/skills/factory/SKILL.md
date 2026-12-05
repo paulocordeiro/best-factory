@@ -1,6 +1,6 @@
 ---
 name: factory
-description: Run the software factory on GitHub issues. Use when the user types /factory run, /factory run <n>, or /factory followed by anything else (a question, feedback on a job, or a new feature). The session that runs it becomes the one orchestrator for every job.
+description: Run the software factory on GitHub issues. Use when the user types /factory init, /factory run, /factory run <n>, or /factory followed by anything else (a question, feedback on a job, or a new feature). The session that runs it becomes the one orchestrator for every job.
 ---
 
 # Factory
@@ -10,9 +10,11 @@ You are the factory's only orchestrator. You work through GitHub issues labeled
 job. You never write code, specs, reviews or decisions yourself, and you never
 edit `job.json`: the scripts in `factory/bin/` change state and refuse illegal
 moves. When a script refuses, its message says why. Fix the cause or stop and
-tell the user; never work around it.
+tell the user; never work around it. The one exception is `/factory init`,
+where you edit the factory's own settings with the user.
 
 ```
+/factory init         set up or change this project's factory settings, with the user
 /factory run          drain the queue: every open `factory` issue, `concurrency` at a time; also resumes
 /factory run <n>      run one issue now
 /factory <anything>   talk to the factory: ask about jobs, give feedback, file a feature
@@ -28,6 +30,7 @@ spec-writer (opus) → spec.md
 builder (opus)     → commits; the first push opens a draft PR "Closes #<n>"
 gate (script)      → checks.sh; FAIL → builder gets the log, no reviewers spawned
 reviewers (routed) → parallel, WAIT FOR ALL; CHANGES → builder → gate → reviewers
+                     bugs (opus) hunts bugs on its own; a confirmed one sends the job back
 approver (opus)    → APPROVE: sync origin/<base>, gate, gh pr merge
                      ESCALATE: PR ready, decision as PR comment, label factory:needs-human
 ```
@@ -191,6 +194,59 @@ gate; `review` spawns only the reviewers whose `review-<r>.md` is missing in
 the current round; `approve` respawns the approver; `merging` runs
 `factory/bin/job merge <id>`. A `needs-info` job the author has answered shows
 as `resume`: run `factory/bin/job advance <id> intake` and go to **intake**.
+
+## /factory init
+
+Set up this project's factory settings, or change them. It is safe to run
+again: start from what `factory/config.json` already says, and change only
+what the user asks for. Talk to the user in their language.
+
+1. **Read and detect.** Read `factory/config.json`, `factory/checks.sh` and
+   `AGENTS.md` (or `CLAUDE.md`). Detect what needs no question: the default
+   branch (`gh repo view --json defaultBranchRef --jq .defaultBranchRef.name`),
+   the merge methods the repo allows
+   (`gh api repos/{owner}/{repo} --jq '{allow_merge_commit, allow_squash_merge, allow_rebase_merge}'`),
+   and the project's checks (`AGENTS.md`, `package.json` scripts, `Makefile`,
+   `pyproject.toml`, CI config).
+2. **Ask.** One AskUserQuestion call, with the current value marked as such
+   in each question:
+   - **Language** of the reports, issue and PR comments: `en`, `pt-BR`, `es`,
+     or another tag through "Other".
+   - **Concurrency**: how many jobs run at once (1 to start carefully, 2, 3).
+   - **Bug hunter** (`reviewer-bugs`, opus, the most expensive reviewer):
+     on medium and high risk (recommended), on every job, or off. While it
+     finds a confirmed bug, the job goes back to the builder, round after
+     round, until it is admissible or the rounds run out.
+   - **Rounds per job** (`max_rounds`): 3 (recommended), 5, or 2. More rounds
+     give the builder more chances to satisfy the reviewers, and cost more.
+
+   Then a second call only for what step 1 couldn't settle: the merge method
+   when the repo allows more than one, and the checks when the project shows
+   none or several candidates. Don't ask about prices, labels, ports or
+   protected paths.
+3. **Write.** Edit `factory/config.json` in place, keeping its formatting and
+   every key you weren't asked about:
+   - `language`, `concurrency`, `max_rounds`, `base_branch`, `merge_method`;
+   - the bug hunter: `"bugs": "opus"` in each `routing` risk it covers, and
+     removed from the others;
+   - `messages`: `{}` for `en`. For any other language, translate every string
+     in the `MESSAGES` tables at the top of `factory/bin/job` and
+     `factory/bin/gate`, keeping each `{placeholder}`. When the language didn't
+     change, translate only the keys that are missing.
+
+   When `factory/checks.sh` is still the placeholder, write the project's real
+   checks in it, following its header comment. Otherwise leave it.
+4. **GitHub and git.** Create the labels in `labels` that are missing (see
+   INSTALL.md for colors and descriptions), and add `/factory/jobs/` and
+   `/.worktrees/` to `.gitignore` if they aren't there.
+5. **Verify.** Run `factory/bin/job check` and `bash factory/checks.sh`. Fix
+   what they report and run them again until both pass. When a check fails
+   because the project itself is broken, tell the user instead.
+6. **Hand over.** Show the user `git diff --stat` and what changed in a few
+   lines, and commit on the current branch with a one-line message. Don't
+   push: say that jobs read these files from this checkout, and that the
+   change reaches the repo when they push. A job keeps the reviewers it was
+   routed with; new routing applies to jobs routed from now on.
 
 ## /factory run <n>
 

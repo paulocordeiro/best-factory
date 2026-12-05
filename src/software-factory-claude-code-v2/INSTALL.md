@@ -31,6 +31,7 @@ Copy these files to the same paths in the project, unchanged:
 .claude/agents/spec-writer.md
 .claude/agents/builder.md
 .claude/agents/reviewer-code.md
+.claude/agents/reviewer-bugs.md
 .claude/agents/reviewer-security.md
 .claude/agents/reviewer-ux.md
 .claude/agents/reviewer-ui.md
@@ -85,7 +86,8 @@ It must be non-interactive, must not rewrite files (no `--fix`, no
   `factory/bin/gate` into it and put them here under the same keys, keeping
   each `{placeholder}` exactly as written. Missing keys fall back to English.
 - Leave `concurrency`, `max_rounds`, `routing`, `surface_reviewers` and
-  `prices_usd_per_mtok` as they are unless the user asks.
+  `prices_usd_per_mtok` as they are unless the user asks. The user changes
+  them later with `/factory init`.
 
 **Agents.** The checklists are general on purpose. Tailor them to the stack
 without changing their structure, file names, first-line formats or one-line
@@ -154,9 +156,9 @@ gh label create factory:needs-human --color D93F0B --description "The factory ne
 3. Each file in `.claude/agents/` has only these frontmatter keys: `name`,
    `description`, `tools`, `model`, and `hooks` on the builder. Claude Code
    ignores unknown keys without a warning, so a typo silently changes behaviour.
-4. `python3 -m json.tool factory/config.json` succeeds, and every key in
-   `messages` is a key of the `MESSAGES` table in `factory/bin/job` or
-   `factory/bin/gate`.
+4. `factory/bin/job check` prints `ok`. It validates `config.json` (rounds,
+   routing, models, `messages` keys and placeholders), `checks.sh`, the base
+   branch on `origin`, the labels and `.gitignore`.
 5. `git check-ignore factory/jobs/x .worktrees/x` prints both paths, and
    `git status --porcelain --untracked-files=all` lists every file from step 1
    (the skill, the agents and `factory/`) as committable.
@@ -171,7 +173,8 @@ so the install must be on that branch there before the first run.
 Then tell the user, in a few lines:
 
 - Label one or two small issues `factory`, then run `/factory run` in Claude
-  Code from the project root.
+  Code from the project root. `/factory init` changes the settings (language,
+  concurrency, the bug hunter, rounds) at any time.
 - Every job ends as a PR. The approver merges what it approves; the rest wait
   labeled `factory:needs-human`. Approve one by merging it on GitHub, or tell
   the factory what to change with `/factory <anything>`.

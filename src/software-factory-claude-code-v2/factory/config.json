@@ -12,8 +12,8 @@
   },
   "routing": {
     "low":    { "code": "haiku" },
-    "medium": { "code": "sonnet" },
-    "high":   { "code": "sonnet" }
+    "medium": { "code": "sonnet", "bugs": "opus" },
+    "high":   { "code": "sonnet", "bugs": "opus" }
   },
   "surface_reviewers": {
     "ui": { "ux": "sonnet", "ui": "haiku" },

@@ -41,7 +41,8 @@ builder (opus) → commits, pushes, opens a draft PR "Closes #n"
         ▼            ▲
 gate (script) ─FAIL──┤  factory/checks.sh; no reviewer runs on a failing build
         ▼ PASS       │
-reviewers ─CHANGES───┘  code (haiku | sonnet), + ux & ui on UI changes, + security
+reviewers ─CHANGES───┘  code (haiku | sonnet), + bugs (opus) on medium/high risk,
+        │                + ux & ui on UI changes, + security
         ▼ all PASS
 approver (opus) ── APPROVE  → sync with main, gate again, gh pr merge
                 └─ ESCALATE → PR ready for you, issue labeled factory:needs-human
@@ -61,9 +62,21 @@ scripts and the dashboard read them. The few strings the scripts write
 themselves are translated through `messages`; the installer fills them in.
 The product's own UI text still follows your AGENTS.md.
 
+## Bug hunter
+
+`reviewer-bugs` reads the spec and the whole diff, but not the builder's
+`build.md` or the other reviews, and treats comments and docs as claims to
+check. It tags each finding `[confirmed]` or `[probable]`. A confirmed bug a
+user would hit, or a probable one that loses data or opens a security hole,
+is `VERDICT: CHANGES`: the job goes back to the builder, and the next round's
+bug hunter checks each fix, or each refutation, in the code. It runs on opus,
+so it is the most expensive reviewer; by default it runs on medium and high
+risk jobs. Change that with `/factory init`.
+
 ## Commands
 
 ```
+/factory init         set up or change the settings: language, concurrency, bug hunter, rounds
 /factory run          drain the queue: every open `factory` issue, `concurrency` at a time; also resumes
 /factory run <n>      one issue now
 /factory <anything>   talk to the factory: ask about jobs, give feedback, file a feature
@@ -101,6 +114,7 @@ you a copy when you [sign up to my newsletter](https://zazencodes.com/newsletter
     spec-writer.md            opus     spec.md
     builder.md                opus     code, commits, the PR, build.md
     reviewer-code.md          routed   correctness, simplicity, tests
+    reviewer-bugs.md          opus     hunts bugs without trusting the builder; medium/high risk
     reviewer-security.md      opus     only when intake flags `security`
     reviewer-ux.md            sonnet   only when intake flags `ui`
     reviewer-ui.md            haiku    only when intake flags `ui`
