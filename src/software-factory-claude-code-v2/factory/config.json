@@ -1,4 +1,6 @@
 {
+  "language": "en",
+  "messages": {},
   "concurrency": 3,
   "max_rounds": 3,
   "base_branch": "main",

@@ -76,11 +76,14 @@ run, don't poll and don't wait: end your turn with a one-line status.
 Every prompt starts with the job's header, built from `job.json`:
 
 ```
-Job: <id>. Job folder: <repo>/factory/jobs/<id>/. Main checkout: <repo>. Worktree: <worktree>. Branch: <branch>. Base: origin/<base>. Issue: #<issue>.
+Job: <id>. Job folder: <repo>/factory/jobs/<id>/. Main checkout: <repo>. Worktree: <worktree>. Branch: <branch>. Base: origin/<base>. Issue: #<issue>. Language: <language>.
 ```
 
 `<header>` below means that line. Keep `Job folder: <path>/` exactly as shown:
-the job's cost is found by that string.
+the job's cost is found by that string. `<language>` is `language` in
+`factory/config.json` (`en` when missing); read it once per run with
+`python3 -c 'import json;print(json.load(open("factory/config.json")).get("language","en"))'`.
+Write your own one-line status reports to the user in that language too.
 
 Agents that open pages get ports. With `n` the job number (`004` → 4), the
 builder gets `5100 + 10n`, `reviewer-ux` `5101 + 10n` and `reviewer-ui`

@@ -38,6 +38,23 @@ LABELS = CONFIG["labels"]
 BASE = CONFIG["base_branch"]
 MARKER = "<!-- factory -->"
 
+# Text the scripts write themselves (issue/PR comments, gate reports). Agents
+# write in CONFIG["language"]; to match, put translations of these strings in
+# CONFIG["messages"] under the same keys. Keep the {placeholders}.
+MESSAGES = {
+    "intake_title": "Factory intake: {decision}",
+    "intake_route": " (risk {risk}, surfaces: {surfaces})",
+    "none": "none",
+    "rejected_title": "Factory: rejected",
+    "needs_human_title": "Factory: needs a human",
+    "builder_blocked": "The builder is blocked:",
+    "no_blocked_section": "(no Blocked section)",
+}
+
+
+def msg(key, **kw):
+    return CONFIG.get("messages", {}).get(key, MESSAGES[key]).format(**kw)
+
 TRANSITIONS = {
     "intake": {"needs-info", "rejected", "spec"},
     "needs-info": {"intake", "rejected"},
@@ -380,7 +397,7 @@ def advance(job, stage):
     elif stage == "rejected" and old in WAITING:
         require((d / "rejection.md").exists(), "use `job reject` to reject a waiting job")
         reason = (d / "rejection.md").read_text().split("\n", 1)[1].strip()
-        comment("issue", job["issue"], f"### Factory: rejected\n\n{reason}")
+        comment("issue", job["issue"], f"### {msg('rejected_title')}\n\n{reason}")
         waiting = LABELS["needs_info"] if old == "needs-info" else LABELS["needs_human"]
         label("issue", job["issue"], remove=f"{LABELS['queue']},{waiting}")
         if job["pr"]:
@@ -390,11 +407,11 @@ def advance(job, stage):
     elif old == "intake":
         want = {"needs-info": "NEEDS-INFO", "rejected": "REJECT", "spec": "ACCEPT"}[stage]
         require(decision == want, f"intake.md says DECISION: {decision}, not {want}")
-        title = f"### Factory intake: {decision}"
+        title = f"### {msg('intake_title', decision=decision)}"
         if stage == "spec":
             require(job["agents"], "route the job first: factory/bin/route " + job["id"])
             i = job["intake"]
-            title += f" (risk {i['risk']}, surfaces: {', '.join(i['surfaces']) or 'none'})"
+            title += msg("intake_route", risk=i["risk"], surfaces=", ".join(i["surfaces"]) or msg("none"))
         comment("issue", job["issue"], f"{title}\n\n{intake_body()}")
         if stage == "needs-info":
             label("issue", job["issue"], add=LABELS["needs_info"])
@@ -436,7 +453,7 @@ def advance(job, stage):
     elif old == "build":  # → needs-human
         status = first_line(d / "build.md")
         require(status == "STATUS: BLOCKED", f"build.md starts with {status!r}, not STATUS: BLOCKED")
-        escalate(job, "The builder is blocked:\n\n" + (section(d / "build.md", "Blocked") or "(no Blocked section)"))
+        escalate(job, msg("builder_blocked") + "\n\n" + (section(d / "build.md", "Blocked") or msg("no_blocked_section")))
 
     elif old == "gate":
         checks = round_dir(job) / "checks.md"
@@ -488,7 +505,7 @@ def advance(job, stage):
         label("issue", job["issue"], remove=LABELS["needs_human"])
 
     if stage == "needs-human":
-        body = f"### Factory: needs a human\n\n{(d / 'decision.md').read_text().split(chr(10), 1)[1].strip()}"
+        body = f"### {msg('needs_human_title')}\n\n{(d / 'decision.md').read_text().split(chr(10), 1)[1].strip()}"
         if job["pr"]:
             if gh_json("pr", "view", str(job["pr"]), "--json", "isDraft")["isDraft"]:
                 gh("pr", "ready", str(job["pr"]))

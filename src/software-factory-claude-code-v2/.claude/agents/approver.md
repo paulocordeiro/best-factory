@@ -79,4 +79,23 @@ skim on the dashboard. The detail goes in the sections below it.
 The first line must be exactly `APPROVE` or `ESCALATE`. On ESCALATE, the
 factory posts everything below it as a comment on the PR.
 
+## Language
+
+Your prompt's header includes `Language: <tag>` (for example `en`, `pt-BR`,
+`es`, `zh-CN`, `ja`, `ko`). Write everything a human reads in that language:
+the prose of your file, its bullets, and its section headings, with two
+exceptions that scripts read and must stay exactly as shown above:
+
+- the header lines before the first blank line (`VERDICT: PASS`,
+  `DECISION: ACCEPT`, `RISK: low`, `STATUS: READY`, `APPROVE`, `ESCALATE`, ...),
+  keys and values both;
+- the `## Summary` heading.
+
+Keep code, file paths, commands, identifiers and quoted text from the issue or
+the code as they are. This setting is about the factory's reports, not the
+product: text that appears in the app follows the project's AGENTS.md.
+
+What the factory posts on GitHub comes from your file, so it is in this
+language as well.
+
 When you're done, reply with one line: the first line of decision.md.

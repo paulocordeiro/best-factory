@@ -25,6 +25,25 @@ CONFIG = json.loads((FACTORY / "config.json").read_text())
 CHECKS = FACTORY / "checks.sh"
 TAIL = 80
 
+# Text the gate writes into checks.md. Translations go in CONFIG["messages"]
+# under the same keys (see factory/bin/job). Keep the {placeholders}. The
+# GATE: line and the "## Summary" heading are read by scripts: never translate.
+MESSAGES = {
+    "gate_passed": "checks.sh passed in {seconds}s",
+    "gate_failed": "checks.sh failed with exit {code} in {seconds}s",
+    "gate_protected_changed": "Protected paths: changed: {paths}",
+    "gate_protected_none": "Protected paths: none changed",
+    "gate_commit": "Commit {commit}",
+    "gate_commit_synced": "Commit {commit}, synced with the latest main before merging",
+    "gate_protected_heading": "Protected paths",
+    "gate_none_changed": "None changed.",
+    "gate_log_tail": "Exit {code} in {seconds}s. Last {lines} lines of {log}:",
+}
+
+
+def msg(key, **kw):
+    return CONFIG.get("messages", {}).get(key, MESSAGES[key]).format(**kw)
+
 
 def die(msg):
     print(f"gate: {msg}", file=sys.stderr)
@@ -72,16 +91,16 @@ def gate(job_id, merge):
     (round_dir / f"{name}.log").write_text(log)
     tail = "\n".join(log.rstrip().splitlines()[-TAIL:])
     summary = [
-        f"checks.sh {'passed' if code == 0 else f'failed with exit {code}'} in {seconds}s",
-        f"Protected paths: {'changed: ' + ', '.join(protected) if protected else 'none changed'}",
-        f"Commit {commit[:7]}" + (", synced with the latest main before merging" if merge else ""),
+        msg("gate_passed", seconds=seconds) if code == 0 else msg("gate_failed", code=code, seconds=seconds),
+        msg("gate_protected_changed", paths=", ".join(protected)) if protected else msg("gate_protected_none"),
+        msg("gate_commit_synced" if merge else "gate_commit", commit=commit[:7]),
     ]
     (round_dir / f"{name}.md").write_text(
         f"GATE: {verdict}\nCOMMIT: {commit}\n\n"
         "## Summary\n" + "\n".join(f"- {s}" for s in summary) + "\n\n"
-        "## Protected paths\n"
-        + ("\n".join(f"- {p}" for p in protected) if protected else "None changed.")
-        + f"\n\n## checks.sh\nExit {code} in {seconds}s. Last {TAIL} lines of {name}.log:\n\n```\n{tail}\n```\n"
+        f"## {msg('gate_protected_heading')}\n"
+        + ("\n".join(f"- {p}" for p in protected) if protected else msg("gate_none_changed"))
+        + f"\n\n## checks.sh\n{msg('gate_log_tail', code=code, seconds=seconds, lines=TAIL, log=name + '.log')}\n\n```\n{tail}\n```\n"
     )
     print(f"GATE: {verdict} ({job_id} round {job['round']}, checks.sh exit {code} in {seconds}s"
           + (f", protected paths changed: {', '.join(protected)}" if protected else "") + ")")

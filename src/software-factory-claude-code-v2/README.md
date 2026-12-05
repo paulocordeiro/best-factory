@@ -51,6 +51,16 @@ One Claude Code session orchestrates every job, `concurrency` at a time
 (default 3). Each job gets its own git worktree and branch. All state lives in
 `factory/jobs/`, so if the session dies, `/factory run` picks every job back up.
 
+## Language
+
+Set `language` in `factory/config.json` (`en`, `pt-BR`, `es`, `zh-CN`, `ja`,
+`ko`, ...) and the agents write their files, the issue and PR comments and the
+PR text in it. The first-line markers (`VERDICT: PASS`, `DECISION: ACCEPT`,
+`APPROVE`, ...) and the `## Summary` heading stay as they are, because the
+scripts and the dashboard read them. The few strings the scripts write
+themselves are translated through `messages`; the installer fills them in.
+The product's own UI text still follows your AGENTS.md.
+
 ## Commands
 
 ```

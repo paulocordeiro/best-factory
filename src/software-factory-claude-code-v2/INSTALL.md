@@ -77,6 +77,13 @@ It must be non-interactive, must not rewrite files (no `--fix`, no
   Add a path only when no job should ever change it. They are fnmatch
   patterns, so `*` also matches `/`.
 - `ports`: move `base` if the project already uses ports 5100–5199.
+- `language`: the language the user wants the factory's reports, issue and PR
+  comments in, as a tag such as `en`, `pt-BR`, `es`, `zh-CN`, `ja` or `ko`.
+  Ask the user when it isn't clear; default to `en`.
+- `messages`: leave it `{}` for `en`. For any other language, translate every
+  string in the `MESSAGES` tables at the top of `factory/bin/job` and
+  `factory/bin/gate` into it and put them here under the same keys, keeping
+  each `{placeholder}` exactly as written. Missing keys fall back to English.
 - Leave `concurrency`, `max_rounds`, `routing`, `surface_reviewers` and
   `prices_usd_per_mtok` as they are unless the user asks.
 
@@ -147,7 +154,9 @@ gh label create factory:needs-human --color D93F0B --description "The factory ne
 3. Each file in `.claude/agents/` has only these frontmatter keys: `name`,
    `description`, `tools`, `model`, and `hooks` on the builder. Claude Code
    ignores unknown keys without a warning, so a typo silently changes behaviour.
-4. `python3 -m json.tool factory/config.json` succeeds.
+4. `python3 -m json.tool factory/config.json` succeeds, and every key in
+   `messages` is a key of the `MESSAGES` table in `factory/bin/job` or
+   `factory/bin/gate`.
 5. `git check-ignore factory/jobs/x .worktrees/x` prints both paths, and
    `git status --porcelain --untracked-files=all` lists every file from step 1
    (the skill, the agents and `factory/`) as committable.

@@ -81,4 +81,20 @@ The approver escalates to a human when one of these is a product decision.
 - Never require a change to a file matching `protected_paths` in
   `factory/config.json`: the gate fails any branch that modifies one.
 
+## Language
+
+Your prompt's header includes `Language: <tag>` (for example `en`, `pt-BR`,
+`es`, `zh-CN`, `ja`, `ko`). Write everything a human reads in that language:
+the prose of your file, its bullets, and its section headings, with two
+exceptions that scripts read and must stay exactly as shown above:
+
+- the header lines before the first blank line (`VERDICT: PASS`,
+  `DECISION: ACCEPT`, `RISK: low`, `STATUS: READY`, `APPROVE`, `ESCALATE`, ...),
+  keys and values both;
+- the `## Summary` heading.
+
+Keep code, file paths, commands, identifiers and quoted text from the issue or
+the code as they are. This setting is about the factory's reports, not the
+product: text that appears in the app follows the project's AGENTS.md.
+
 When you're done, reply with one line: `SPEC: <short title>`.
