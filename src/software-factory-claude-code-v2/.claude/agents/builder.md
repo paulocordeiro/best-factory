@@ -36,7 +36,13 @@ other jobs.
 4. When reviews asked for changes, every `review-*.md` in the round folder the
    message names. Address each finding in a `VERDICT: CHANGES` file. Notes in
    `VERDICT: PASS` files are optional.
-5. When the prompt names a `feedback-*.md` file, read it: the user's feedback
+5. When the prompt names a `round-<N>/conflict.md`, the round was approved but
+   another change reached the base first. Run `git fetch origin` and
+   `git merge origin/<base>` (never rebase or force-push), read the base's
+   commits to learn what they meant, and resolve each conflict so both changes
+   keep working. Don't drop either side. Run the checks, commit the merge,
+   and push.
+6. When the prompt names a `feedback-*.md` file, read it: the user's feedback
    after the job escalated. Read `decision.md` and every round folder too, so
    you know the history. The feedback comes before the reviews and the spec
    where they disagree.

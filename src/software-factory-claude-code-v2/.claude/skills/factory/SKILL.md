@@ -145,8 +145,15 @@ finished:
 **approve.** When the approver returns, read `decision.md`'s first line:
 
 - `APPROVE`: `factory/bin/job merge <id>`. It syncs the branch with the base,
-  runs the gate again, pushes, and merges the PR, ending in `merged`. If any
-  of that fails it moves the job to `needs-human` and says why.
+  runs the gate again, pushes, and merges the PR, ending in `merged`. When the
+  branch conflicts with the base, or the checks fail after the sync (usually
+  because another job merged first), it writes `round-<N>/conflict.md`, moves
+  the job back to `build` for round `N+1` and prints `conflict: back to the
+  builder`. Then resume the builder:
+  `Round <N> was approved but no longer merges cleanly: read round-<N>/conflict.md, merge origin/<base> into the branch, resolve every conflict so both changes keep working, push, and update build.md for round <N+1>.`
+  and continue like any round (gate, reviews, approver). When no round is
+  left, or the merge on GitHub fails, it moves the job to `needs-human` and
+  says why.
 - `ESCALATE`: `factory/bin/job advance <id> needs-human`. It marks the PR ready,
   posts the decision on it and labels the issue `factory:needs-human`.
 

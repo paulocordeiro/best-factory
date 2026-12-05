@@ -49,6 +49,15 @@ MESSAGES = {
     "needs_human_title": "Factory: needs a human",
     "builder_blocked": "The builder is blocked:",
     "no_blocked_section": "(no Blocked section)",
+    "why_heading": "Why",
+    "gate_failed_last_round": "The gate failed in round {round}, the last allowed round. See round-{round}/checks.md.",
+    "reviews_exhausted": "Review rounds exhausted. Outstanding CHANGES in round-{round}/ from: {reviewers}.",
+    "merge_conflict": "The approved branch conflicts with {base}: other work was merged into {base} while this job ran.",
+    "merge_gate_failed": "The checks failed after syncing the approved branch with {base}. See round-{round}/merge-checks.md.",
+    "merge_failed": "The merge on GitHub failed.",
+    "merge_back_to_builder": "Sent back to the builder for round {round}: merge origin/{base}, keep both changes working, push, and the job goes through the gate and reviews again.",
+    "merge_no_rounds_left": "No build rounds are left, so a person has to resolve it: merge {base} into the branch by hand, or give the factory feedback with /factory.",
+    "git_output": "Git output",
 }
 
 
@@ -63,7 +72,7 @@ TRANSITIONS = {
     "gate": {"review", "build", "needs-human"},
     "review": {"approve", "build", "needs-human"},
     "approve": {"merging", "needs-human"},
-    "merging": {"needs-human"},
+    "merging": {"needs-human", "build"},  # build: a conflict or a failed re-gate goes back to the builder
     "needs-human": {"build", "rejected"},
 }
 TERMINAL = {"merged", "rejected"}
@@ -353,9 +362,12 @@ def require(cond, msg):
         raise Refused(msg)
 
 
-def escalate(job, why):
+def escalate(job, why, summary=None):
     """Write decision.md for an escalation the approver didn't make."""
-    (job_dir(job["id"]) / "decision.md").write_text(f"ESCALATE\n\n## Why\n{why}\n")
+    bullets = summary or [why.splitlines()[0]]
+    (job_dir(job["id"]) / "decision.md").write_text(
+        "ESCALATE\n\n## Summary\n" + "\n".join(f"- {b}" for b in bullets)
+        + f"\n\n## {msg('why_heading')}\n{why}\n")
 
 
 def git(job, *args, check=True):
@@ -470,8 +482,7 @@ def advance(job, stage):
             require(last == (stage == "needs-human"),
                     f"round {job['round']} of {job['round_limit']}: go to {'needs-human' if last else 'build'}")
             if last:
-                escalate(job, f"The gate failed in round {job['round']}, the last allowed round. "
-                              f"See round-{job['round']}/checks.md.")
+                escalate(job, msg("gate_failed_last_round", round=job["round"]))
             else:
                 next_round(job)
 
@@ -486,10 +497,15 @@ def advance(job, stage):
             require(last == (stage == "needs-human"),
                     f"round {job['round']} of {job['round_limit']}: go to {'needs-human' if last else 'build'}")
             if last:
-                escalate(job, f"Review rounds exhausted. Outstanding CHANGES in round-{job['round']}/ "
-                              f"from: {', '.join(changes)}.")
+                escalate(job, msg("reviews_exhausted", round=job["round"], reviewers=", ".join(changes)))
             else:
                 next_round(job)
+
+    elif old == "merging" and stage == "build":
+        require((round_dir(job) / "conflict.md").exists(),
+                "only `job merge` sends a merging job back to the builder")
+        require(job["round"] < job["round_limit"], "no build rounds left")
+        next_round(job)
 
     elif old == "approve":
         want = "APPROVE" if stage == "merging" else "ESCALATE"
@@ -620,27 +636,42 @@ def cmd_merge(job):
         print(f"{job['id']}: merged PR #{job['pr']}")
         return
 
-    def fail(why):
-        escalate(job, why)
+    def fail(why, detail=""):
+        body = why + (f"\n\n### {msg('git_output')}\n\n```\n{detail}\n```" if detail else "")
+        escalate(job, body, [why])
         save(advance(sync(job), "needs-human"))
-        print(f"{job['id']}: needs-human: {why.splitlines()[0]}")
+        print(f"{job['id']}: needs-human: {why}")
+
+    def rework(why, detail):
+        """The approved branch no longer fits the base: give it back to the builder."""
+        if job["round"] >= job["round_limit"]:
+            return fail(f"{why} {msg('merge_no_rounds_left', base=BASE)}", detail)
+        nxt = job["round"] + 1
+        (round_dir(job) / "conflict.md").write_text(
+            "CONFLICT\n\n## Summary\n"
+            f"- {why}\n- {msg('merge_back_to_builder', round=nxt, base=BASE)}\n\n"
+            f"## {msg('git_output')}\n\n```\n{detail}\n```\n")
+        save(advance(sync(job), "build"))
+        print(f"{job['id']}: conflict: back to the builder for round {nxt}, see round-{nxt - 1}/conflict.md")
 
     git(job, "fetch", "origin", BASE)
+    before = git(job, "rev-parse", "HEAD").stdout.strip()
     merged = git(job, "merge", "--no-edit", f"origin/{BASE}", check=False)
     if merged.returncode != 0:
         git(job, "merge", "--abort", check=False)
-        return fail(f"The branch conflicts with {BASE}:\n\n```\n{merged.stdout.strip()}\n```")
+        return rework(msg("merge_conflict", base=BASE), merged.stdout.strip())
     gate = subprocess.run([str(BIN / "gate"), job["id"], "--merge"], capture_output=True, text=True)
     if gate.returncode != 0:
-        return fail(f"The gate failed after syncing with {BASE}. "
-                    f"See round-{job['round']}/merge-checks.md.\n\n{gate.stdout.strip()}")
+        # The local merge commit isn't pushed; drop it so the builder starts from its own head.
+        git(job, "reset", "--hard", before, check=False)
+        return rework(msg("merge_gate_failed", base=BASE, round=job["round"]), gate.stdout.strip())
     try:
         git(job, "push", "origin", job["branch"])
         if gh_json("pr", "view", str(job["pr"]), "--json", "isDraft")["isDraft"]:
             gh("pr", "ready", str(job["pr"]))
         gh("pr", "merge", str(job["pr"]), f"--{CONFIG['merge_method']}")
     except Refused as e:
-        return fail(f"The merge failed:\n\n```\n{e}\n```")
+        return fail(msg("merge_failed"), str(e))
     # GitHub may already have deleted the branch on merge.
     run(["git", "push", "origin", "--delete", job["branch"]], check=False)
     save(advance(sync(job), "merged"))
