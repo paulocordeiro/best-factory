@@ -139,14 +139,12 @@ def main(argv):
 
 
 if __name__ == "__main__":
-    # Exit codes are the contract with factory/bin/job: 0 PASS, 1 FAIL (the
-    # gate judged the branch), 2 the gate itself broke. An unexpected exception
-    # must not look like a FAIL, so turn it into a 2.
+    # Exit codes: 0 PASS, 1 FAIL, 2 the gate itself broke.
     try:
         main(sys.argv[1:])
     except SystemExit:
         raise
-    except Exception as e:  # noqa: BLE001
+    except Exception as e:
         if sys.argv[1:] == ["--hook"]:
-            raise  # as a hook, exit 2 would block the builder; an error must not
+            raise
         die(f"{type(e).__name__}: {e}")

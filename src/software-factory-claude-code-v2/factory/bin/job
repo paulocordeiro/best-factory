@@ -75,7 +75,7 @@ TRANSITIONS = {
     "gate": {"review", "build", "needs-human"},
     "review": {"approve", "build", "needs-human"},
     "approve": {"merging", "needs-human"},
-    "merging": {"needs-human", "build"},  # build: a conflict or a failed re-gate goes back to the builder
+    "merging": {"needs-human", "build"},
     "needs-human": {"build", "rejected"},
 }
 TERMINAL = {"merged", "rejected"}
@@ -658,7 +658,6 @@ def cmd_merge(job, attempt=1):
         decision = job_dir(job["id"]) / "decision.md"
         archived = round_dir(job) / "decision.md"
         conflict = round_dir(job) / "conflict.md"
-        # This round's APPROVE must not approve the next round: keep it with its round.
         if decision.exists():
             decision.replace(archived)
         conflict.write_text(
@@ -668,7 +667,6 @@ def cmd_merge(job, attempt=1):
         try:
             save(advance(sync(job), "build"))
         except Refused:
-            # Leave the job as it was: approved, in merging, with its decision.
             conflict.unlink(missing_ok=True)
             if archived.exists():
                 archived.replace(decision)
@@ -683,19 +681,18 @@ def cmd_merge(job, attempt=1):
         output = "\n".join(s for s in (merged.stdout.strip(), merged.stderr.strip()) if s)
         conflicted = git(job, "diff", "--name-only", "--diff-filter=U", check=False).stdout.strip()
         git(job, "merge", "--abort", check=False)
-        if not conflicted:  # not a conflict: untracked files in the way, a broken worktree...
+        if not conflicted:
             return fail(msg("merge_sync_failed", base=BASE), output)
         return rework(msg("merge_conflict", base=BASE), output, msg("merge_no_rounds_left", base=BASE))
     head = git(job, "rev-parse", "HEAD").stdout.strip()
     gate = subprocess.run([str(BIN / "gate"), job["id"], "--merge"], capture_output=True, text=True)
     if gate.returncode != 0:
-        # The local merge commit isn't pushed; drop it so the builder starts from its own head.
         git(job, "reset", "--hard", before, check=False)
         output = "\n".join(s for s in (gate.stdout.strip(), gate.stderr.strip()) if s)
         report = round_dir(job) / "merge-checks.md"
         judged = (gate.returncode == 1 and report.exists()
                   and header(report).get("GATE") == "FAIL" and header(report).get("COMMIT") == head)
-        if not judged:  # the gate broke; it didn't judge this merge
+        if not judged:
             return fail(msg("gate_broke", base=BASE), output)
         return rework(msg("merge_gate_failed", base=BASE, round=job["round"]), output,
                       msg("merge_gate_no_rounds_left", base=BASE, round=job["round"]))
@@ -708,15 +705,11 @@ def cmd_merge(job, attempt=1):
             gh("pr", "ready", str(job["pr"]))
         gh("pr", "merge", str(job["pr"]), f"--{CONFIG['merge_method']}")
     except Refused as e:
-        # It may have merged anyway (a timeout after GitHub acted).
         try:
             merged_anyway = pr_state(job) == "MERGED"
         except Refused:
             merged_anyway = False
         if not merged_anyway:
-            # Another job may have merged between our sync and this merge. Don't ask
-            # GitHub (its mergeability is computed late); look at the base ourselves
-            # and, when it moved, sync again: a conflict then goes to the builder.
             git(job, "fetch", "origin", BASE, check=False)
             moved = git(job, "rev-parse", f"origin/{BASE}", check=False).stdout.strip() != synced_base
             if moved and attempt < 3:
