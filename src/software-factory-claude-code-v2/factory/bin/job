@@ -55,9 +55,13 @@ MESSAGES = {
     "merge_conflict": "The approved branch conflicts with {base}: other work was merged into {base} while this job ran.",
     "merge_gate_failed": "The checks failed after syncing the approved branch with {base}. See round-{round}/merge-checks.md.",
     "merge_failed": "The merge on GitHub failed.",
+    "merge_sync_failed": "Syncing the approved branch with {base} failed for a reason other than a conflict.",
+    "gate_broke": "The gate could not run after syncing with {base}.",
+    "merge_refused_conflict": "GitHub refused the merge: the PR no longer merges cleanly into {base}, usually because another job merged first.",
     "merge_back_to_builder": "Sent back to the builder for round {round}: merge origin/{base}, keep both changes working, push, and the job goes through the gate and reviews again.",
     "merge_no_rounds_left": "No build rounds are left, so a person has to resolve it: merge {base} into the branch by hand, or give the factory feedback with /factory.",
-    "git_output": "Git output",
+    "merge_gate_no_rounds_left": "No build rounds are left, so a person has to fix the checks on the synced branch, or give the factory feedback with /factory.",
+    "git_output": "Command output",
 }
 
 
@@ -363,7 +367,9 @@ def require(cond, msg):
 
 
 def escalate(job, why, summary=None):
-    """Write decision.md for an escalation the approver didn't make."""
+    """Write decision.md for an escalation the approver didn't make.
+
+    `summary` bullets go under ## Summary; `why` is the detail below them."""
     bullets = summary or [why.splitlines()[0]]
     (job_dir(job["id"]) / "decision.md").write_text(
         "ESCALATE\n\n## Summary\n" + "\n".join(f"- {b}" for b in bullets)
@@ -509,6 +515,9 @@ def advance(job, stage):
 
     elif old == "approve":
         want = "APPROVE" if stage == "merging" else "ESCALATE"
+        newest = max((p.stat().st_mtime for p in round_dir(job).glob("*.md")), default=0)
+        require((d / "decision.md").exists() and (d / "decision.md").stat().st_mtime >= newest,
+                f"decision.md is older than round-{job['round']}/: run the approver for this round")
         line = first_line(d / "decision.md")
         require(line == want, f"decision.md starts with {line!r}, not {want}")
 
@@ -637,16 +646,20 @@ def cmd_merge(job):
         return
 
     def fail(why, detail=""):
-        body = why + (f"\n\n### {msg('git_output')}\n\n```\n{detail}\n```" if detail else "")
+        body = f"### {msg('git_output')}\n\n```\n{detail}\n```" if detail else why
         escalate(job, body, [why])
         save(advance(sync(job), "needs-human"))
         print(f"{job['id']}: needs-human: {why}")
 
-    def rework(why, detail):
+    def rework(why, detail, no_rounds_left):
         """The approved branch no longer fits the base: give it back to the builder."""
         if job["round"] >= job["round_limit"]:
-            return fail(f"{why} {msg('merge_no_rounds_left', base=BASE)}", detail)
+            return fail(f"{why} {no_rounds_left}", detail)
         nxt = job["round"] + 1
+        # This round's APPROVE must not approve the next round: keep it with its round.
+        decision = job_dir(job["id"]) / "decision.md"
+        if decision.exists():
+            decision.replace(round_dir(job) / "decision.md")
         (round_dir(job) / "conflict.md").write_text(
             "CONFLICT\n\n## Summary\n"
             f"- {why}\n- {msg('merge_back_to_builder', round=nxt, base=BASE)}\n\n"
@@ -658,19 +671,33 @@ def cmd_merge(job):
     before = git(job, "rev-parse", "HEAD").stdout.strip()
     merged = git(job, "merge", "--no-edit", f"origin/{BASE}", check=False)
     if merged.returncode != 0:
+        output = "\n".join(s for s in (merged.stdout.strip(), merged.stderr.strip()) if s)
+        conflicted = git(job, "diff", "--name-only", "--diff-filter=U", check=False).stdout.strip()
         git(job, "merge", "--abort", check=False)
-        return rework(msg("merge_conflict", base=BASE), merged.stdout.strip())
+        if not conflicted:  # not a conflict: untracked files in the way, a broken worktree...
+            return fail(msg("merge_sync_failed", base=BASE), output)
+        return rework(msg("merge_conflict", base=BASE), output, msg("merge_no_rounds_left", base=BASE))
     gate = subprocess.run([str(BIN / "gate"), job["id"], "--merge"], capture_output=True, text=True)
     if gate.returncode != 0:
         # The local merge commit isn't pushed; drop it so the builder starts from its own head.
         git(job, "reset", "--hard", before, check=False)
-        return rework(msg("merge_gate_failed", base=BASE, round=job["round"]), gate.stdout.strip())
+        output = "\n".join(s for s in (gate.stdout.strip(), gate.stderr.strip()) if s)
+        if gate.returncode != 1:  # 2: the gate broke, it didn't judge the branch
+            return fail(msg("gate_broke", base=BASE), output)
+        return rework(msg("merge_gate_failed", base=BASE, round=job["round"]), output, msg("merge_gate_no_rounds_left"))
     try:
         git(job, "push", "origin", job["branch"])
         if gh_json("pr", "view", str(job["pr"]), "--json", "isDraft")["isDraft"]:
             gh("pr", "ready", str(job["pr"]))
         gh("pr", "merge", str(job["pr"]), f"--{CONFIG['merge_method']}")
     except Refused as e:
+        # Another job may have merged between our sync and this merge.
+        try:
+            state = gh_json("pr", "view", str(job["pr"]), "--json", "mergeable,mergeStateStatus")
+        except Refused:
+            state = {}
+        if state.get("mergeable") == "CONFLICTING" or state.get("mergeStateStatus") in ("BEHIND", "DIRTY"):
+            return rework(msg("merge_refused_conflict", base=BASE), str(e), msg("merge_no_rounds_left", base=BASE))
         return fail(msg("merge_failed"), str(e))
     # GitHub may already have deleted the branch on merge.
     run(["git", "push", "origin", "--delete", job["branch"]], check=False)
